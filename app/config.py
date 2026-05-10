@@ -37,6 +37,38 @@ PLACES_TIMEOUT_S = 15.0
 PARALLEL_TIMEOUT_S = 60.0
 
 
+# ----- RFP service constants -----
+
+CATEGORY_TO_WINDOW_CLASS: dict[str, str] = {
+    "produce": "perishable",
+    "meat": "perishable",
+    "seafood": "perishable",
+    "dairy": "perishable",
+    "dry_goods": "dry_good",
+    "beverages": "dry_good",
+    "specialty": "dry_good",
+}
+
+PROCUREMENT_WINDOWS_DEFAULT: dict[str, int] = {
+    "perishable": 7,
+    "dry_good": 30,
+    "frozen": 14,
+}
+
+RFP_DEADLINE_HOURS_DEFAULT: dict[str, int] = {
+    "produce": 48,
+    "meat": 72,
+    "seafood": 48,
+    "dairy": 48,
+    "dry_goods": 120,
+    "beverages": 120,
+    "specialty": 168,
+}
+
+WASTE_BUFFER_DEFAULT = 0.15
+RFP_SEND_CONCURRENCY = 5
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=str(ENV_FILE),
@@ -58,6 +90,22 @@ class Settings(BaseSettings):
 
     host: str = "0.0.0.0"
     port: int = 8001
+
+    smtp_host: str = ""
+    smtp_port: int = 587
+    smtp_user: str = ""
+    smtp_password: str = ""
+    smtp_from_address: str = ""
+    smtp_fallback_address: str = ""
+    smtp_use_tls: bool = True
+    # Demo override: every RFP recipient is replaced with this address so all
+    # demo traffic lands in one operator-owned mailbox. Production would route
+    # to distributor.email and only fall back when null.
+    distributor_mailbox_address: str = ""
+
+    restaurant_name: str = "Our Restaurant"
+    restaurant_email: str = ""
+    restaurant_timezone: str = "America/New_York"
 
 
 @lru_cache

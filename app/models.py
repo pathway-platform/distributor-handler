@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -52,3 +53,41 @@ class RunConfig(BaseModel):
     address: str
     top_n: int = 3
     radii_m: dict[str, int]
+
+
+# ----- RFP service models -----
+
+RfpStatus = Literal["sent", "failed", "dry_run"]
+
+
+class SendRFPsRequest(BaseModel):
+    procurement_window_days: dict[str, int] | None = None
+    waste_buffer: float = Field(default=0.15, ge=0)
+    deadline_hours: dict[str, int] | None = None
+    dry_run: bool = False
+
+
+class RFPLineItemOut(BaseModel):
+    name: str
+    quantity: float
+    unit: str
+    window_days: int
+    is_upsell: bool
+
+
+class RFPRecord(BaseModel):
+    rfp_id: int
+    distributor_id: int
+    distributor_name: str
+    recipient_email: str
+    used_fallback_email: bool
+    ingredients_requested: list[RFPLineItemOut]
+    deadline_at: datetime
+    sent_at: datetime
+    status: RfpStatus
+
+
+class SendRFPsResponse(BaseModel):
+    rfps_sent: int
+    rfps_failed: int
+    rfp_records: list[RFPRecord]

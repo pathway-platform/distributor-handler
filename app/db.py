@@ -231,3 +231,146 @@ def upsert_ingredient_matches(rows: Iterable[tuple[int, int, str, str | None]]) 
                 """,
                 rows,
             )
+
+
+# ============================================================================
+# RFP service
+# ============================================================================
+
+RFP_DDL = """
+CREATE TABLE IF NOT EXISTS pathway.rfp_requests (
+    id            BIGSERIAL PRIMARY KEY,
+    distributor_id BIGINT NOT NULL REFERENCES pathway.distributors(id),
+    recipient_email TEXT NOT NULL,
+    used_fallback_email BOOLEAN NOT NULL DEFAULT FALSE,
+    sent_at       TIMESTAMPTZ NOT NULL,
+    deadline_at   TIMESTAMPTZ NOT NULL,
+    status        TEXT NOT NULL CHECK (status = ANY
+                    (ARRAY['sent','failed','dry_run'])),
+    subject       TEXT NOT NULL,
+    body          TEXT NOT NULL,
+    message_id    TEXT
+);
+
+-- For DBs created before message_id existed:
+ALTER TABLE pathway.rfp_requests ADD COLUMN IF NOT EXISTS message_id TEXT;
+
+CREATE TABLE IF NOT EXISTS pathway.rfp_line_items (
+    id            BIGSERIAL PRIMARY KEY,
+    rfp_id        BIGINT NOT NULL REFERENCES pathway.rfp_requests(id) ON DELETE CASCADE,
+    ingredient_id BIGINT NOT NULL REFERENCES pathway.ingredients(id),
+    quantity      NUMERIC NOT NULL,
+    unit          TEXT NOT NULL,
+    window_days   INTEGER NOT NULL,
+    is_upsell     BOOLEAN NOT NULL DEFAULT FALSE
+);
+"""
+
+
+def init_rfp_tables() -> None:
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(RFP_DDL)
+
+
+def fetch_distributors_with_matches() -> list[dict]:
+    """Return one row per distributor with at least one match, joined with the
+    list of matched ingredient ids and per-match verification metadata."""
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT
+                    d.id, d.name, d.email,
+                    json_agg(
+                        json_build_object(
+                            'ingredient_id', m.ingredient_id,
+                            'verification_method', m.verification_method,
+                            'confidence', m.confidence
+                        ) ORDER BY m.ingredient_id
+                    ) AS matches
+                FROM pathway.distributors d
+                JOIN pathway.distributor_ingredient m ON m.distributor_id = d.id
+                GROUP BY d.id, d.name, d.email
+                ORDER BY d.id
+                """
+            )
+            return cur.fetchall()
+
+
+def fetch_all_ingredients() -> list[dict]:
+    """All non-utility ingredients with the columns the RFP pipeline needs."""
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT id, canonical_name, category, unit, daily_total_quantity
+                FROM pathway.ingredients
+                WHERE category <> 'utility'
+                ORDER BY id
+                """
+            )
+            return cur.fetchall()
+
+
+def insert_rfp_with_line_items(
+    *,
+    distributor_id: int,
+    recipient_email: str,
+    used_fallback_email: bool,
+    sent_at,
+    deadline_at,
+    status: str,
+    subject: str,
+    body: str,
+    line_items: list[dict],
+    message_id: str | None = None,
+) -> int:
+    """Atomic insert: one rfp_requests row + N rfp_line_items rows. Returns rfp_id.
+
+    Each line_item dict: {ingredient_id, quantity, unit, window_days, is_upsell}.
+    `message_id` is populated for status='sent' rows; null for dry_run / failed.
+    """
+    with connect() as conn:
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO pathway.rfp_requests
+                    (distributor_id, recipient_email, used_fallback_email,
+                     sent_at, deadline_at, status, subject, body, message_id)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING id
+                """,
+                (
+                    distributor_id,
+                    recipient_email,
+                    used_fallback_email,
+                    sent_at,
+                    deadline_at,
+                    status,
+                    subject,
+                    body,
+                    message_id,
+                ),
+            )
+            rfp_id = int(cur.fetchone()["id"])
+            if line_items:
+                cur.executemany(
+                    """
+                    INSERT INTO pathway.rfp_line_items
+                        (rfp_id, ingredient_id, quantity, unit, window_days, is_upsell)
+                    VALUES (%s, %s, %s, %s, %s, %s)
+                    """,
+                    [
+                        (
+                            rfp_id,
+                            li["ingredient_id"],
+                            li["quantity"],
+                            li["unit"],
+                            li["window_days"],
+                            li["is_upsell"],
+                        )
+                        for li in line_items
+                    ],
+                )
+            return rfp_id

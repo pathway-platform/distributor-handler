@@ -6,9 +6,14 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Query, Request, status
 from fastapi.responses import JSONResponse
 
-from app import orchestrator
+from app import db, orchestrator, rfp_orchestrator
 from app.config import DEFAULT_RADIUS_M, get_settings
-from app.models import FetchDistributorsResponse, RunConfig
+from app.models import (
+    FetchDistributorsResponse,
+    RunConfig,
+    SendRFPsRequest,
+    SendRFPsResponse,
+)
 from app.services.geocoding import GeocodingError
 
 
@@ -22,6 +27,10 @@ async def lifespan(app: FastAPI):
         level=settings.log_level.upper(),
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
+    try:
+        db.init_rfp_tables()
+    except Exception as e:  # noqa: BLE001 — logged, route handler will surface DB errors
+        logger.warning("RFP table init failed: %s", e)
     yield
 
 
@@ -59,6 +68,10 @@ def create_app() -> FastAPI:
             },
         )
         return await orchestrator.run(cfg)
+
+    @app.post("/send-rfps", response_model=SendRFPsResponse)
+    async def send_rfps(req: SendRFPsRequest = SendRFPsRequest()) -> SendRFPsResponse:
+        return await rfp_orchestrator.run(req)
 
     @app.exception_handler(GeocodingError)
     async def _geocoding_handler(request: Request, exc: GeocodingError):

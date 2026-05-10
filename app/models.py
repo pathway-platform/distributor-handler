@@ -57,7 +57,7 @@ class RunConfig(BaseModel):
 
 # ----- RFP service models -----
 
-RfpStatus = Literal["sent", "failed", "dry_run"]
+RfpStatus = Literal["sent", "failed", "dry_run", "expired"]
 
 
 class SendRFPsRequest(BaseModel):

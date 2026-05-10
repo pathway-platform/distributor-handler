@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from contextlib import asynccontextmanager
 
@@ -14,6 +15,7 @@ from app.models import (
     SendRFPsRequest,
     SendRFPsResponse,
 )
+from app.services import imap_poller, recommendation
 from app.services.geocoding import GeocodingError
 
 
@@ -31,7 +33,12 @@ async def lifespan(app: FastAPI):
         db.init_rfp_tables()
     except Exception as e:  # noqa: BLE001 — logged, route handler will surface DB errors
         logger.warning("RFP table init failed: %s", e)
-    yield
+
+    imap_poller.start_background_task()
+    try:
+        yield
+    finally:
+        await imap_poller.stop_background_task()
 
 
 def create_app() -> FastAPI:
@@ -72,6 +79,38 @@ def create_app() -> FastAPI:
     @app.post("/send-rfps", response_model=SendRFPsResponse)
     async def send_rfps(req: SendRFPsRequest = SendRFPsRequest()) -> SendRFPsResponse:
         return await rfp_orchestrator.run(req)
+
+    @app.post("/poll-now")
+    async def poll_now() -> dict:
+        """Run one IMAP poll cycle on demand. Same code path as the background
+        loop — useful for the demo flow where waiting 60s is annoying."""
+        return await imap_poller.run_one_cycle()
+
+    @app.get("/recommendations")
+    async def recommendations(
+        include_partial: bool = Query(False),
+        price: float | None = Query(None, ge=0),
+        lead_time: float | None = Query(None, ge=0),
+        moq: float | None = Query(None, ge=0),
+        payment: float | None = Query(None, ge=0),
+        coverage: float | None = Query(None, ge=0),
+    ) -> dict:
+        weights = {
+            k: v
+            for k, v in {
+                "price": price,
+                "lead_time": lead_time,
+                "moq": moq,
+                "payment": payment,
+                "coverage": coverage,
+            }.items()
+            if v is not None
+        }
+        return await asyncio.to_thread(
+            recommendation.compute_recommendations,
+            weights=weights or None,
+            include_partial=include_partial,
+        )
 
     @app.exception_handler(GeocodingError)
     async def _geocoding_handler(request: Request, exc: GeocodingError):

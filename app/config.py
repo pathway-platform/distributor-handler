@@ -107,6 +107,17 @@ class Settings(BaseSettings):
     restaurant_email: str = ""
     restaurant_timezone: str = "America/New_York"
 
+    imap_host: str = "imap.gmail.com"
+    imap_port: int = 993
+    imap_user: str = ""
+    imap_password: str = ""
+    imap_poll_interval_seconds: int = 60
+
+    max_followups_per_quote: int = 2
+
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
+
 
 @lru_cache
 def get_settings() -> Settings:
